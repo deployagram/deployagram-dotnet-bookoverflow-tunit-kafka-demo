@@ -3,6 +3,10 @@ using Avro.Generic;
 using Confluent.Kafka;
 using Confluent.SchemaRegistry;
 using Confluent.SchemaRegistry.Serdes;
+using Deployagram.Core;
+using Deployagram.WireMock;
+using Deployagram.Core;
+using Deployagram.WireMock;
 using TUnit.Assertions;
 using TUnit.Core;
 using WireMock.RequestBuilders;
@@ -19,6 +23,7 @@ public sealed class BookOverflowResourceTest
     public async Task CallCForBook()
     {
         using var classicBooks = WireMockServer.Start();
+        new WireMockRecorder(TestRun.Run.Logger!, "BookOverflow", "ClassicBooks").Attach(classicBooks);
         GivenClassicBooksHasABook(classicBooks);
 
         var response = await WhenAReaderAsksForABook(classicBooks);
@@ -41,8 +46,8 @@ public sealed class BookOverflowResourceTest
         await using var app = await BookOverflowTestServer.StartAsync(new Uri(classicBooks.Url!));
         var url = new Uri($"{app.Url}BookOverflow/suggestion?email={Uri.EscapeDataString(BookOverflowEnvironment.Email)}");
         using var http = new HttpClient();
-        using var response = await http.GetAsync(url);
-        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync());
+        var result = await Inbound.GetAsync(TestRun.Run.Logger!, http, BookOverflowEnvironment.Caller, BookOverflowEnvironment.CalleeName, url);
+        return (result.Status, result.Body);
     }
 
     // Then: the reader gets the book back, as JSON.
@@ -55,7 +60,7 @@ public sealed class BookOverflowResourceTest
     // Then: the suggestion for the reader is on the topic, as an Avro message.
     private static async Task ThenTheSuggestionIsPublished()
     {
-        var kafka = TestRun.Kafka;
+        var kafka = TestRun.Run.Kafka;
         using var registry = new CachedSchemaRegistryClient(new SchemaRegistryConfig { Url = kafka.SchemaRegistryUrl });
         using var consumer = new ConsumerBuilder<string, byte[]>(new ConsumerConfig
             {
@@ -69,7 +74,7 @@ public sealed class BookOverflowResourceTest
         await Assert.That(result).IsNotNull();
 
         var deserializer = new AvroDeserializer<GenericRecord>(registry);
-        var value = deserializer.DeserializeAsync(result!.Message.Value, false, new SerializationContext(MessageComponentType.Value, BookOverflowEnvironment.Topic)).GetAwaiter().GetResult();
+        var value = deserializer.DeserializeAsync(result.Message.Value, false, new SerializationContext(MessageComponentType.Value, BookOverflowEnvironment.Topic)).GetAwaiter().GetResult();
         await Assert.That(value["email"]).IsEqualTo(BookOverflowEnvironment.Email);
         var suggestion = (GenericRecord)value["suggestion"];
         await Assert.That(suggestion["name"]).IsEqualTo("Refactoring");
